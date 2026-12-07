@@ -365,26 +365,46 @@ function applyCorrections() {
         return;
     }
 
-    qrBlocks.forEach((block, blockIdx) => {
-        const codeword = [...block.dataBytes, ...block.eccBytes];
-        if (block.errorPositions && block.errorPositions.length && block.errorValues && block.errorValues.length) {
-            // Apply previously computed deltas directly so the same signs are used as displayed
-            block.errorPositions.forEach((pos, i) => {
-                if (pos < 0 || pos >= codeword.length) return;
-                const delta = block.errorValues[i] || 0;
-                codeword[pos] = rsDecoder.field.addOrSubtract(codeword[pos], delta);
-            });
-            block.dataBytes = codeword.slice(0, block.dataBytes.length);
-            block.eccBytes = codeword.slice(block.dataBytes.length);
-        } else {
-            // Fallback: run decoder again if we somehow lack stored deltas
-            const correctedInfo = rsDecodeCorrected(codeword, block.eccBytes.length, block.errorLocator, block.errorPositions);
-            block.dataBytes = correctedInfo.codeword.slice(0, block.dataBytes.length);
-            block.eccBytes = correctedInfo.codeword.slice(block.dataBytes.length);
-            block.errorPositions = correctedInfo.errorPositions || [];
-            block.errorValues = correctedInfo.errorValues || [];
-        }
+    // Validate every candidate before committing any block. An invalid location
+    // or nonzero syndrome must not be presented as a successful correction.
+    let correctedBlocks;
+    try {
+        correctedBlocks = qrBlocks.map((block, blockIdx) => {
+            const codeword = [...block.dataBytes, ...block.eccBytes];
+            let positions = block.errorPositions || [];
+            let values = block.errorValues || [];
+            if (positions.length && positions.length === values.length) {
+                if (positions.length > Math.floor(block.eccBytes.length / 2) ||
+                    positions.some(pos => !Number.isInteger(pos) || pos < 0 || pos >= codeword.length)) {
+                    throw new Error(`Block ${blockIdx + 1}: invalid error locations.`);
+                }
+                positions.forEach((pos, i) => { codeword[pos] ^= values[i]; });
+            } else {
+                const result = rsDecodeCorrected(codeword, block.eccBytes.length);
+                codeword.splice(0, codeword.length, ...result.codeword);
+                positions = result.errorPositions;
+                values = result.errorValues;
+            }
+            if (rsDecoder.calculateSyndromes(codeword, block.eccBytes.length).some(value => value !== 0)) {
+                throw new Error(`Block ${blockIdx + 1}: errors remain after correction.`);
+            }
+            return {
+                dataBytes: codeword.slice(0, block.dataBytes.length),
+                eccBytes: codeword.slice(block.dataBytes.length),
+                errorPositions: positions,
+                errorValues: values
+            };
+        });
+    } catch (error) {
+        const message = `Correction failed. ${error.message} Check the sampled grid, version, ECC level, and mask; the damage may exceed correction capacity.`;
+        const status = document.getElementById('ecStatusContent');
+        if (status) status.textContent = message;
+        showMessage(message, 'error');
+        return;
+    }
 
+    qrBlocks.forEach((block, blockIdx) => {
+        Object.assign(block, correctedBlocks[blockIdx]);
         // Update display for data bytes
         block.dataBytes.forEach((byte, pos) => {
             const elementId = `block${blockIdx}-data${pos}`;
@@ -618,6 +638,12 @@ function decodeMessage() {
     if (messageBox && messageContent) {
         messageBox.style.display = 'block';
         messageContent.textContent = decodedText;
+        const label = document.getElementById('decodedMessageLabel');
+        if (label) {
+            label.textContent = currentEcStep === 4
+                ? 'Decoded Message (after ECC):'
+                : 'Decoded Message (before ECC — may contain errors):';
+        }
     }
 
     // Disable the button after decoding
@@ -633,6 +659,17 @@ function decodeMessage() {
 function updateDeinterleavedBitsFromCorrectedBlocks() {
     if (!qrBlocks.length) return;
 
+    const previousBits = deinterleavedDataBits;
+    const hadDecodedMode = isModeDecoded;
+    const hadDecodedSize = isSizeDecoded;
+    let modeEnd = 4;
+    if (eciAssignment !== null) {
+        modeEnd += decodeECIAssignment(previousBits, 4).bitsRead + 4;
+    }
+    const headerEnd = modeEnd + (currentDataMode
+        ? getCharCountBitLength(currentDataMode, parseInt(versionSelect.value, 10))
+        : 0);
+
     // Convert corrected data bytes back to bit string
     const dataStream = qrBlocks.map(block => {
         return block.dataBytes.map(byte => {
@@ -642,11 +679,35 @@ function updateDeinterleavedBitsFromCorrectedBlocks() {
 
     setDeinterleavedBits(dataStream);
 
+    // ECC can repair the mode, ECI assignment, or message length too. Refresh
+    // parsed fields when their bits changed; retain manual mode overrides when
+    // the mode bits themselves were untouched.
+    const modeChanged = previousBits.slice(0, modeEnd) !== dataStream.slice(0, modeEnd);
+    const sizeChanged = previousBits.slice(modeEnd, headerEnd) !== dataStream.slice(modeEnd, headerEnd);
+    if (modeChanged) {
+        isModeDecoded = false;
+        isSizeDecoded = false;
+        decodedMessageSize = null;
+        currentDataMode = '';
+        eciAssignment = null;
+        eciEncoding = null;
+        resetDataModeSelect();
+        setMessageSizeText('-');
+        if (hadDecodedMode) decodeMode();
+    } else if (sizeChanged) {
+        isSizeDecoded = false;
+        decodedMessageSize = null;
+        setMessageSizeText('-');
+    }
+    if ((modeChanged || sizeChanged) && hadDecodedSize &&
+        ['Numeric', 'Alphanumeric', 'Byte'].includes(currentDataMode)) {
+        decodeSize();
+    }
+
     // Re-enable decode mode button with corrected data (only if not already decoded)
     const decodeModeButton = document.getElementById('decodeModeButton');
     if (decodeModeButton && !isModeDecoded) {
         decodeModeButton.disabled = false;
     }
 
-    // Keep existing mode/size if already decoded - no need to reset
 }

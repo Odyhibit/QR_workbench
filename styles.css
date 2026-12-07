@@ -123,6 +123,15 @@ select {
     background: #c8dcfb;
 }
 
+#rotateImageButton {
+    margin-top: 8px;
+}
+
+#rotateImageButton:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
 .info-panel {
     background: #e8f4f8;
     padding: 15px;
@@ -174,6 +183,35 @@ select {
 .canvas-container-small canvas {
     max-width: 270px;
     max-height: 270px;
+}
+
+#tab4 > .side-panel {
+    width: 300px;
+    min-width: 0;
+    max-width: 100%;
+}
+
+#tab4 > .canvas-area {
+    min-width: 0;
+    max-width: none;
+}
+
+#errorCanvas {
+    width: 100%;
+    max-width: 270px;
+    height: auto;
+}
+
+@media (max-width: 700px) {
+    #tab4.active {
+        flex-direction: column;
+    }
+
+    #tab4 > .side-panel,
+    #tab4 > .canvas-area {
+        flex: auto;
+        width: 100%;
+    }
 }
 
 canvas {

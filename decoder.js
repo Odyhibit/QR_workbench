@@ -4,6 +4,7 @@
 
 // DOM element references
 const imageInput = document.getElementById('imageInput');
+const rotateImageButton = document.getElementById('rotateImageButton');
 const versionSelect = document.getElementById('versionSelect');
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
@@ -102,12 +103,14 @@ imageInput.addEventListener('change', function(e) {
 
     // Reset all state before loading new image
     resetDecoderState();
+    rotateImageButton.disabled = true;
 
     const reader = new FileReader();
     reader.onload = function(event) {
         const img = new Image();
         img.onload = function() {
             currentImage = img;
+            rotateImageButton.disabled = false;
 
             // Create a temporary canvas to get image data
             const tempCanvas = document.createElement('canvas');
@@ -147,6 +150,23 @@ imageInput.addEventListener('change', function(e) {
         img.src = event.target.result;
     };
     reader.readAsDataURL(file);
+});
+
+rotateImageButton.addEventListener('click', function() {
+    if (!currentImage) return;
+
+    const rotatedImage = document.createElement('canvas');
+    rotatedImage.width = currentImage.height;
+    rotatedImage.height = currentImage.width;
+    const rotatedCtx = rotatedImage.getContext('2d');
+    rotatedCtx.translate(0, rotatedImage.height);
+    rotatedCtx.rotate(-Math.PI / 2);
+    rotatedCtx.drawImage(currentImage, 0, 0);
+
+    currentImage = rotatedImage;
+    imageData = rotatedCtx.getImageData(0, 0, rotatedImage.width, rotatedImage.height);
+    // The corner inputs define the grid independently of the source image.
+    drawImageWithGrid();
 });
 
 // Redraw when controls change

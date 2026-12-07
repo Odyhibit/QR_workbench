@@ -373,12 +373,9 @@ function switchTab(tabIndex) {
     });
 
     // Redraw appropriate canvas when switching tabs
-    if (tabIndex === 0) {
-        // Tab 1: Redraw original image with grid
-        if (currentImage && imageData) {
-            drawImageWithGrid();
-        }
-    } else if (tabIndex === 1 || tabIndex === 2) {
+    // The source canvas is already redrawn when its image or grid changes.
+    // Merely viewing it must not resample and reset the decoding workflow.
+    if (tabIndex === 1 || tabIndex === 2) {
         // Tabs 2-3: Redraw cleaned QR canvas
         if (moduleMatrix) {
             drawCleanQR();
@@ -386,7 +383,6 @@ function switchTab(tabIndex) {
     } else if (tabIndex === 3) {
         drawErrorCorrectionQR();
     }
-    // Tab 4: No canvas redraw needed
 }
 
 function readCornersFromInputs() {
@@ -588,9 +584,12 @@ function updateErrorCodewordOutlines() {
 }
 
 function drawErrorCorrectionQR() {
-    if (!errorCanvas || !errorCtx || !moduleMatrix) return;
+    // Keep the preview in the original image's masked form while decoding
+    // continues to use the unmasked working matrix.
+    const previewMatrix = originalMatrix || moduleMatrix;
+    if (!errorCanvas || !errorCtx || !previewMatrix) return;
 
-    const moduleCount = moduleMatrix.length;
+    const moduleCount = previewMatrix.length;
     const quietZone = 4;
     const modulePixelSize = 10;
     const totalModules = moduleCount + (quietZone * 2);
@@ -604,7 +603,7 @@ function drawErrorCorrectionQR() {
 
     for (let row = 0; row < moduleCount; row++) {
         for (let col = 0; col < moduleCount; col++) {
-            errorCtx.fillStyle = moduleMatrix[row][col] ? 'black' : 'white';
+            errorCtx.fillStyle = previewMatrix[row][col] ? 'black' : 'white';
             errorCtx.fillRect(
                 (quietZone + col) * modulePixelSize,
                 (quietZone + row) * modulePixelSize,

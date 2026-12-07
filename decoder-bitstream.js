@@ -182,6 +182,29 @@ function resetBitstreamState() {
     isBitstreamRecovered = false;
     deinterleavedDataBits = '';
     decodedMessageSize = null;
+    isUnmasked = false;
+
+    // A newly sampled grid invalidates all codewords and their physical
+    // coordinates, including results displayed on the Error Correction tab.
+    qrBlocks = [];
+    lastDeinterleaveMeta = null;
+    currentEcStep = 0;
+    syndromeCalculated = false;
+    errorCodewordOutlines = [];
+    ['calculateSyndromesButton', 'findErrorLocationsButton',
+        'calculateErrorValuesButton', 'applyCorrectionsButton',
+        'decodeMessageButton'].forEach(id => {
+        const button = document.getElementById(id);
+        if (button) button.disabled = true;
+    });
+    ['blockDisplay', 'ecStatusContent', 'decodedMessageContent'].forEach(id => {
+        const element = document.getElementById(id);
+        if (element) element.textContent = '';
+    });
+    ['ecStatus', 'decodedMessageBox'].forEach(id => {
+        const element = document.getElementById(id);
+        if (element) element.style.display = 'none';
+    });
 
     const recoverAllButton = document.getElementById('recoverAllButton');
     const nextByteButton = document.getElementById('nextByteButton');
