@@ -93,6 +93,7 @@ for (let i = 1; i <= 40; i++) {
 
 // Initialize format dropdown event listeners
 initFormatDropdowns();
+buildFormatLegend();
 
 // Event handlers
 

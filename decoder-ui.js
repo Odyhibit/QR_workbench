@@ -1,12 +1,136 @@
 // decoder-ui.js
 // UI functions, event handlers, and display updates
 
+// Format-info legend (Tab 2). The first 5 format modules, as they appear in the QR
+// (after the format XOR mask 10101), are [2 ECC bits][3 mask bits]. Black = 1, white = 0.
+const FORMAT_LEGEND_ECC_BITS = { L: 0b01, M: 0b00, Q: 0b11, H: 0b10 };
+const FORMAT_LEGEND_XOR = 0b10101;
+const FORMAT_ECC_COLOR = '#B71C1C';  // dark red: ECC level bits
+const FORMAT_MASK_COLOR = '#1565C0'; // blue: mask pattern bits
+
+// The 5 format modules holding ECC level / mask pattern, as bounding boxes in module
+// coordinates, for both copies of the format info (see extractFormatInfo / ...Copy2).
+function getFormatOutlineGroups(moduleCount) {
+    const last = moduleCount - 1;
+    return [
+        // Copy 1: row 8, columns 0-4 (bits 0-1 = ECC, bits 2-4 = mask)
+        { color: FORMAT_ECC_COLOR,  minRow: 8, maxRow: 8, minCol: 0, maxCol: 1 },
+        { color: FORMAT_MASK_COLOR, minRow: 8, maxRow: 8, minCol: 2, maxCol: 4 },
+        // Copy 2: column 8, rows last..last-4
+        { color: FORMAT_ECC_COLOR,  minRow: last - 1, maxRow: last,     minCol: 8, maxCol: 8 },
+        { color: FORMAT_MASK_COLOR, minRow: last - 4, maxRow: last - 2, minCol: 8, maxCol: 8 }
+    ];
+}
+
+// Outline the same groups on the photo, following the perspective grid. Drawn on the
+// Load Image tab once the grid is placed.
+function drawFormatOutlinesOnImage(moduleCount) {
+    if (!gridHomography) return;
+    const inset = 0.08; // in module units, keeps neighbouring groups from overlapping
+    ctx.save();
+    ctx.lineWidth = Math.max(2, canvas.width / 400);
+    for (const g of getFormatOutlineGroups(moduleCount)) {
+        const x0 = (g.minCol + inset) / moduleCount, x1 = (g.maxCol + 1 - inset) / moduleCount;
+        const y0 = (g.minRow + inset) / moduleCount, y1 = (g.maxRow + 1 - inset) / moduleCount;
+        const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+            .map(([u, v]) => applyHomography(gridHomography, u, v));
+        if (pts.some(pt => !pt)) continue;
+        ctx.strokeStyle = g.color;
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < 4; i++) ctx.lineTo(pts[i].x, pts[i].y);
+        ctx.closePath();
+        ctx.stroke();
+    }
+    ctx.restore();
+}
+
+function getFormatLegendBits(eccBits, maskPattern) {
+    // Pre-XOR 5 data bits are (ecc << 3) | mask; XOR with the first 5 bits of the format mask.
+    return (((eccBits << 3) | maskPattern) ^ FORMAT_LEGEND_XOR);
+}
+
+// Build the small black/white module graphic for a value of `bitCount` bits (MSB first)
+function createFormatBitsElement(value, bitCount) {
+    const bits = document.createElement('span');
+    bits.className = 'format-legend-bits';
+    for (let i = bitCount - 1; i >= 0; i--) {
+        const bit = document.createElement('span');
+        bit.className = 'format-legend-bit ' + (((value >> i) & 1) ? 'b1' : 'b0');
+        bits.appendChild(bit);
+    }
+    return bits;
+}
+
+function buildFormatLegend() {
+    const container = document.getElementById('formatLegend');
+    if (!container) return;
+    container.innerHTML = '';
+
+    // One bordered group around all ECC levels, one around all masks
+    const eccGroup = document.createElement('div');
+    eccGroup.className = 'format-legend-group ecc';
+    const maskGroup = document.createElement('div');
+    maskGroup.className = 'format-legend-group mask';
+    container.appendChild(eccGroup);
+    container.appendChild(maskGroup);
+
+    const addItem = (key, label, value, bitCount) => {
+        const item = document.createElement('div');
+        item.className = 'format-legend-item ' + (key.startsWith('ecc') ? 'ecc' : 'mask');
+        item.dataset.key = key;
+        const bits = createFormatBitsElement(value, bitCount);
+        const text = document.createElement('span');
+        text.textContent = label;
+        item.appendChild(bits);
+        item.appendChild(text);
+        (key.startsWith('ecc') ? eccGroup : maskGroup).appendChild(item);
+    };
+
+    // Column 1: ECC levels. Columns 2-3: masks 0-3 and 4-7 (grid fills column by column).
+    const eccOrder = ['L', 'M', 'Q', 'H'];
+    for (const level of eccOrder) {
+        // 2 ECC bits = top 2 of the 5-bit value with mask bits zeroed, then XORed
+        const value = (getFormatLegendBits(FORMAT_LEGEND_ECC_BITS[level], 0) >> 3) & 0b11;
+        addItem('ecc' + level, 'ECC ' + level, value, 2);
+    }
+    for (let m = 0; m < 8; m++) {
+        const value = getFormatLegendBits(0, m) & 0b111;
+        addItem('mask' + m, 'Mask ' + m, value, 3);
+    }
+    updateFormatLegendHighlight();
+}
+
+function updateFormatLegendHighlight() {
+    const container = document.getElementById('formatLegend');
+    if (!container) return;
+    const activeKeys = [];
+    if (typeof currentEccLevel === 'string' && currentEccLevel) activeKeys.push('ecc' + currentEccLevel);
+    if (typeof currentMaskPattern === 'number' && currentMaskPattern >= 0) activeKeys.push('mask' + currentMaskPattern);
+    container.querySelectorAll('.format-legend-item').forEach(item => {
+        item.classList.toggle('active', activeKeys.includes(item.dataset.key));
+    });
+
+    // Matching graphics beside the ECC / mask dropdowns in each Format Information panel
+    const eccValue = (typeof currentEccLevel === 'string' && FORMAT_LEGEND_ECC_BITS[currentEccLevel] !== undefined)
+        ? (getFormatLegendBits(FORMAT_LEGEND_ECC_BITS[currentEccLevel], 0) >> 3) & 0b11 : null;
+    const maskValue = (typeof currentMaskPattern === 'number' && currentMaskPattern >= 0)
+        ? getFormatLegendBits(0, currentMaskPattern) & 0b111 : null;
+    document.querySelectorAll('.format-bits-indicator').forEach(holder => {
+        holder.innerHTML = '';
+        const isEcc = holder.dataset.kind === 'ecc';
+        const value = isEcc ? eccValue : maskValue;
+        if (value !== null) holder.appendChild(createFormatBitsElement(value, isEcc ? 2 : 3));
+    });
+}
+
 // Update ECC level dropdowns (syncs Tab 1, Tab 2, and Tab 3's copies)
 function updateEccDropdowns(eccLevel) {
     ['eccLevelSelect', 'eccLevelSelect2', 'eccLevelSelect3'].forEach(id => {
         const select = document.getElementById(id);
         if (select) select.value = eccLevel || '';
     });
+    updateFormatLegendHighlight();
 }
 
 // Update mask pattern dropdowns (syncs Tab 1, Tab 2, and Tab 3's copies)
@@ -16,6 +140,7 @@ function updateMaskDropdowns(maskPattern) {
         const select = document.getElementById(id);
         if (select) select.value = value;
     });
+    updateFormatLegendHighlight();
 }
 
 // Update Data Mode dropdowns (syncs Tab 2's and Tab 3's copies). `enabled` is
@@ -134,11 +259,14 @@ function onMaskPatternChange(newValue) {
     if (oldValue !== maskValue && originalMatrix) {
         resetToOriginalMatrix();
     }
+
+    drawMaskPatternQR();
 }
 
 // Reset to original matrix state (before unmasking) and clear all downstream state
 function resetToOriginalMatrix() {
     if (!originalMatrix) return;
+    restoreMaskPanel();
 
     // Restore matrix from original
     const moduleCount = originalMatrix.length;
@@ -490,9 +618,153 @@ function getModuleColor(row, col, isBlack, moduleCount) {
     return isBlack ? 'black' : 'white';
 }
 
+// ---- Unmask animation (Tab 3) ----
+// The mask canvas slides over the cleaned QR while turning 50% transparent, the real unmask
+// happens and the mask is removed at once, then the QR grows to fill the area.
+let isUnmaskAnimating = false;
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function restoreMaskPanel() {
+    const qr = document.getElementById('cleanCanvas3');
+    const mask = document.getElementById('maskCanvas');
+    if (qr && qr.style) {
+        qr.style.transition = '';
+        qr.style.width = '';
+        qr.style.maxWidth = '';
+        qr.style.maxHeight = '';
+        const qrPanel = qr.closest ? qr.closest('.canvas-container-small') : null;
+        if (qrPanel && qrPanel.style) {
+            qrPanel.style.transition = '';
+            qrPanel.style.marginLeft = '';
+        }
+    }
+    if (mask && mask.style) {
+        mask.style.transition = '';
+        mask.style.transform = '';
+        mask.style.opacity = '';
+        mask.style.mixBlendMode = '';
+        mask.style.position = '';
+        mask.style.zIndex = '';
+        const panel = mask.closest ? mask.closest('.canvas-container-small') : null;
+        if (panel && panel.style) panel.style.display = '';
+    }
+}
+
+async function unmaskWithAnimation() {
+    if (isUnmaskAnimating) return;
+    if (!moduleMatrix || currentMaskPattern < 0 || isUnmasked) return;
+
+    const qr = document.getElementById('cleanCanvas3');
+    const mask = document.getElementById('maskCanvas');
+    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const qrRect = qr ? qr.getBoundingClientRect() : null;
+    const maskRect = mask ? mask.getBoundingClientRect() : null;
+
+    // Not visible (or the user prefers no motion): just unmask.
+    if (reduceMotion || !qrRect || !maskRect || !qrRect.width || !maskRect.width) {
+        unmaskQRCode();
+        return;
+    }
+
+    isUnmaskAnimating = true;
+    const unmaskButton = document.getElementById('unmaskButton');
+    if (unmaskButton) unmaskButton.disabled = true;
+
+    try {
+        // 1. Slide the mask over the QR code while it turns 50% transparent, so it
+        //    never covers the QR opaquely (multiply keeps its white modules see-through)
+        mask.style.position = 'relative';
+        mask.style.zIndex = '10';
+        mask.style.mixBlendMode = 'multiply';
+        mask.style.transition = 'transform 900ms ease-in-out, opacity 900ms ease-in-out';
+        mask.style.transform = `translate(${qrRect.left - maskRect.left}px, ${qrRect.top - maskRect.top}px)`;
+        mask.style.opacity = '0.5';
+        await sleep(1050);
+
+        // 2. Unmask and remove the mask in the same instant, so the mask never lingers
+        //    over the new data
+        unmaskQRCode();
+        mask.style.transition = 'none';
+        mask.style.opacity = '0';
+        mask.style.transform = '';
+        const panel = mask.closest('.canvas-container-small');
+        if (panel) panel.style.display = 'none';
+
+        // 3. Grow the cleaned QR to fill the freed space
+        const row = qr.closest('.canvas-row');
+        const available = row ? row.clientWidth - 30 : qrRect.width;
+        const target = Math.max(qrRect.width, Math.min(600, available));
+        qr.style.width = qrRect.width + 'px';
+        qr.style.maxWidth = 'none';
+        qr.style.maxHeight = 'none';
+        qr.style.transition = 'width 700ms ease-in-out';
+        void qr.offsetWidth; // commit the starting width before animating
+        qr.style.width = target + 'px';
+
+        // Slide the whole QR panel toward the centre of the row while it grows
+        const qrPanel = qr.closest('.canvas-container-small');
+        if (row && qrPanel) {
+            const panelExtra = qrPanel.offsetWidth - qrRect.width; // padding around the canvas
+            const centeredLeft = Math.max(0, (row.clientWidth - (target + panelExtra)) / 2);
+            qrPanel.style.transition = 'margin-left 700ms ease-in-out';
+            qrPanel.style.marginLeft = centeredLeft + 'px';
+        }
+        await sleep(750);
+    } finally {
+        isUnmaskAnimating = false;
+        // If anything went wrong mid-way, make sure the unmask itself still happened
+        if (!isUnmasked) unmaskQRCode();
+    }
+}
+
+// Draw the mask pattern: black = module flipped by the mask, white = untouched/function module
+function drawMaskPatternQR() {
+    const canvas = document.getElementById('maskCanvas');
+    const label = document.getElementById('maskPatternLabel');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+
+    if (!moduleMatrix || currentMaskPattern < 0) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        canvas.width = 0;
+        canvas.height = 0;
+        if (label) label.textContent = '';
+        return;
+    }
+    if (label) label.textContent = `(${currentMaskPattern})`;
+
+    const moduleCount = moduleMatrix.length;
+    const quietZone = 4;
+    const modulePixelSize = 10;
+    const canvasSize = (moduleCount + quietZone * 2) * modulePixelSize;
+    canvas.width = canvasSize;
+    canvas.height = canvasSize;
+
+    ctx.fillStyle = 'white';
+    ctx.fillRect(0, 0, canvasSize, canvasSize);
+    ctx.fillStyle = 'black';
+    for (let row = 0; row < moduleCount; row++) {
+        for (let col = 0; col < moduleCount; col++) {
+            if (isFunctionModule(row, col, moduleCount)) continue;
+            if (shouldFlipModule(row, col, currentMaskPattern)) {
+                ctx.fillRect((quietZone + col) * modulePixelSize, (quietZone + row) * modulePixelSize,
+                    modulePixelSize, modulePixelSize);
+            }
+        }
+    }
+
+    // Light border so the grid extent is visible against the quiet zone
+    ctx.strokeStyle = '#ccc';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(quietZone * modulePixelSize - 0.5, quietZone * modulePixelSize - 0.5,
+        moduleCount * modulePixelSize + 1, moduleCount * modulePixelSize + 1);
+}
+
 // Draw cleaned QR code with 4-module quiet zone
 function drawCleanQR() {
     if (!moduleMatrix) return;
+    drawMaskPatternQR();
 
     const moduleCount = moduleMatrix.length;
     const quietZone = 4; // 4 modules as per QR spec
@@ -503,7 +775,7 @@ function drawCleanQR() {
     const canvasSize = totalModules * modulePixelSize;
 
     // Helper function to draw to a specific canvas
-    const drawToCanvas = (canvas, ctx) => {
+    const drawToCanvas = (canvas, ctx, showFormatOutlines = false) => {
         canvas.width = canvasSize;
         canvas.height = canvasSize;
 
@@ -536,10 +808,26 @@ function drawCleanQR() {
                 ctx.strokeRect(x, y, modulePixelSize, modulePixelSize);
             }
         }
+
+        // Outline the 5 format bits that hold ECC level (dark red) and mask pattern (blue),
+        // in both copies of the format info. Matches the legend borders.
+        if (showFormatOutlines && markedComponents.format) {
+            for (const g of getFormatOutlineGroups(moduleCount)) {
+                ctx.strokeStyle = g.color;
+                ctx.lineWidth = 2;
+                // Inset by 1px so the 2px stroke sits inside the group's modules
+                ctx.strokeRect(
+                    (quietZone + g.minCol) * modulePixelSize + 1,
+                    (quietZone + g.minRow) * modulePixelSize + 1,
+                    (g.maxCol - g.minCol + 1) * modulePixelSize - 2,
+                    (g.maxRow - g.minRow + 1) * modulePixelSize - 2
+                );
+            }
+        }
     };
 
-    // Draw to both canvases (Tab 2 and Tab 3)
-    drawToCanvas(cleanCanvas, cleanCtx);
+    // Draw to both canvases (Tab 2 and Tab 3); only Tab 2 shows the format-bit outlines
+    drawToCanvas(cleanCanvas, cleanCtx, true);
     drawToCanvas(cleanCanvas3, cleanCtx3);
     drawErrorCorrectionQR();
 }
@@ -756,6 +1044,7 @@ function drawImageWithGrid() {
     deinterleavedDataBits = '';
 
     resetBitstreamState();
+    restoreMaskPanel();
     drawCleanQR();
 
     // Calculate byte mode mask hint
@@ -767,13 +1056,16 @@ function drawImageWithGrid() {
     // instead of silently locking in a guess.
     const formatInfo = decodeFormatInfoRobust();
     if (formatInfo && formatInfo.reliable) {
+        // Set state first so the dropdown updates (and the format graphics/legend they
+        // refresh) see the detected values
+        currentEccLevel = formatInfo.eccLevel;
+        currentMaskPattern = formatInfo.maskPattern;
+
         // Update dropdowns with detected values
         updateEccDropdowns(formatInfo.eccLevel);
         updateMaskDropdowns(formatInfo.maskPattern);
-        currentEccLevel = formatInfo.eccLevel;
 
         // Update unmask button
-        currentMaskPattern = formatInfo.maskPattern;
         const unmaskButton = document.getElementById('unmaskButton');
         unmaskButton.textContent = `Unmask ${currentMaskPattern}`;
         unmaskButton.disabled = false;
@@ -856,6 +1148,8 @@ function drawImageWithGrid() {
         markedComponents.version = false;
         markVersionButton.classList.remove('active');
     }
+    // Show where the ECC level / mask pattern bits sit in the photo
+    drawFormatOutlinesOnImage(moduleCount);
 }
 
 function setDecoderCanvasDisplaySize() {
@@ -935,25 +1229,22 @@ function addCodewordToDisplay(codeword) {
     const config = getBlockConfig(version, currentEccLevel);
 
     let blockIndex = 0;
+    let isEcc = false;
     if (config) {
         const totalBlocks = (config.g1Blocks || 0) + (config.g2Blocks || 0);
         const codewordNumber = Math.floor(recoveredBitstream.replace(/\s+/g, '').length / 8) - 1;
+        const totalData = (config.g1Blocks || 0) * (config.g1Data || 0) +
+                        (config.g2Blocks || 0) * (config.g2Data || 0);
 
-        // Determine block based on interleaving pattern
-        // Data codewords are interleaved round-robin across blocks
+        // All data codewords come first, then all ECC codewords (both interleaved
+        // round-robin across the blocks)
+        isEcc = codewordNumber >= totalData;
+
         if (totalBlocks > 1) {
-            const maxDataLen = Math.max(config.g1Data || 0, config.g2Data || 0);
-            const totalData = (config.g1Blocks || 0) * (config.g1Data || 0) +
-                            (config.g2Blocks || 0) * (config.g2Data || 0);
-
-            if (codewordNumber < totalData) {
-                // Data codeword
-                const whichRound = Math.floor(codewordNumber / totalBlocks);
+            if (!isEcc) {
                 blockIndex = codewordNumber % totalBlocks;
             } else {
-                // ECC codeword
-                const eccOffset = codewordNumber - totalData;
-                blockIndex = eccOffset % totalBlocks;
+                blockIndex = (codewordNumber - totalData) % totalBlocks;
             }
         }
     }
@@ -962,6 +1253,13 @@ function addCodewordToDisplay(codeword) {
     const box = document.createElement('div');
     box.className = `codeword-box block-${blockIndex} current`;
     box.textContent = codeword;
+
+    if (isEcc) {
+        const label = document.createElement('span');
+        label.className = 'block-label';
+        label.textContent = 'EC';
+        box.appendChild(label);
+    }
 
     container.appendChild(box);
 
@@ -972,6 +1270,77 @@ function addCodewordToDisplay(codeword) {
 
     // Auto-scroll to show new codeword
     container.scrollTop = container.scrollHeight;
+}
+
+// ---- Bit-field highlighting in the codeword display (Decode Mode / Decode Size) ----
+// Header fields (mode, character count, ...) don't follow byte boundaries, so they're
+// outlined bit by bit. Each codeword box holds its 8 bits as spans; a field's outline is
+// open at the side where it continues into the neighbouring codeword.
+function highlightBitField(startBit, endBit, kind, label) {
+    const container = document.getElementById('codewordDisplay');
+    if (!container || typeof container.querySelectorAll !== 'function' ||
+        typeof container.insertBefore !== 'function') return;
+    if (!(endBit > startBit)) return;
+
+    // Data codewords in order (EC codewords carry a label and come after their block's data)
+    const boxes = Array.from(container.querySelectorAll('.codeword-box'))
+        .filter(box => !box.querySelector('.block-label'));
+
+    const field = { kind, start: startBit, end: endBit };
+    for (let k = Math.floor(startBit / 8); k <= Math.floor((endBit - 1) / 8) && k < boxes.length; k++) {
+        const box = boxes[k];
+        if (!box.dataset.bits) {
+            const text = box.textContent.replace(/\s+/g, '');
+            if (!/^[01]+$/.test(text)) continue;
+            box.dataset.bits = text;
+            box._bitFields = new Array(text.length).fill(null);
+        }
+        for (let i = 0; i < box.dataset.bits.length; i++) {
+            const g = k * 8 + i;
+            if (g >= startBit && g < endBit) box._bitFields[i] = field;
+        }
+        renderCodewordBits(box);
+    }
+    addFieldLegendEntry(container, kind, label);
+}
+
+function renderCodewordBits(box) {
+    const bits = box.dataset.bits;
+    const fields = box._bitFields;
+    const boxIndex = Array.from(box.parentNode.querySelectorAll('.codeword-box'))
+        .filter(b => !b.querySelector('.block-label')).indexOf(box);
+    box.textContent = '';
+    box.classList.add('has-fields');
+    for (let i = 0; i < bits.length; i++) {
+        const span = document.createElement('span');
+        span.textContent = bits[i];
+        const f = fields[i];
+        span.className = 'cw-bit';
+        if (f) {
+            const g = boxIndex * 8 + i;
+            span.classList.add('field', 'field-' + f.kind);
+            if (g === f.start || (i > 0 && fields[i - 1] !== f)) span.classList.add('field-first');
+            if (g === f.end - 1 || (i < bits.length - 1 && fields[i + 1] !== f)) span.classList.add('field-last');
+        }
+        box.appendChild(span);
+    }
+}
+
+function addFieldLegendEntry(container, kind, label) {
+    let legend = container.querySelector('.field-legend');
+    if (!legend) {
+        legend = document.createElement('div');
+        legend.className = 'field-legend';
+        container.insertBefore(legend, container.firstChild);
+    }
+    let entry = legend.querySelector('[data-kind="' + kind + '"]');
+    if (!entry) {
+        entry = document.createElement('span');
+        entry.className = 'field-legend-entry field-' + kind;
+        entry.dataset.kind = kind;
+        legend.appendChild(entry);
+    }
+    entry.textContent = label;
 }
 
 // Reorganize the bitstream display to show blocks in order (block 1, then block 2, etc.)
@@ -1112,6 +1481,7 @@ function copyEccToClipboard(button) {
 
 // Reset all decoder state when loading a new image
 function resetDecoderState() {
+    restoreMaskPanel();
     // Starting a new image is a new "workflow" - let messages that already showed
     // for the previous image (e.g. format-info auto-detect notices) show again.
     if (typeof resetMessageHistory === 'function') resetMessageHistory();
@@ -1150,6 +1520,7 @@ function resetDecoderState() {
     cleanCtx.clearRect(0, 0, cleanCanvas.width, cleanCanvas.height);
     const cleanCtx3 = cleanCanvas3.getContext('2d');
     cleanCtx3.clearRect(0, 0, cleanCanvas3.width, cleanCanvas3.height);
+    drawMaskPatternQR(); // matrix is null here, so this clears the mask view
     if (errorCtx && errorCanvas) {
         errorCtx.clearRect(0, 0, errorCanvas.width, errorCanvas.height);
     }

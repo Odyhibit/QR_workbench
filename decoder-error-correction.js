@@ -208,6 +208,12 @@ function findErrorLocations() {
             }
         }
 
+        // The Chien search reports roots in field-value order, which looks random in terms of
+        // codeword position. Sort by position (positions and locators move together, so
+        // later steps stay paired) so errors read in the same order as the blocks on screen.
+        const posOf = r => (r.position !== undefined ? r.position : r);
+        errorResults = [...errorResults].sort((a, b) => posOf(a) - posOf(b));
+
         // Extract positions and Xi roots
         const errorPositions = errorResults.map(r => r.position !== undefined ? r.position : r);
         const errorLocators = errorResults.map(r => r.locator !== undefined ? r.locator : null);

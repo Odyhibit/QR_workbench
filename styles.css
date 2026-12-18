@@ -24,6 +24,20 @@ h1 {
     display: flex;
     flex-direction: column;
     gap: 20px;
+    /* Keep the controls on screen while the right side scrolls */
+    position: sticky;
+    top: 20px;
+    align-self: flex-start;
+    max-height: calc(100vh - 40px);
+    overflow-y: auto;
+}
+
+@media (max-width: 700px) {
+    .side-panel {
+        position: static;
+        max-height: none;
+        overflow-y: visible;
+    }
 }
 
 .canvas-area {
@@ -166,6 +180,13 @@ select {
     margin-bottom: 10px;
     font-size: 18px;
     color: #555;
+}
+
+.canvas-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 20px;
+    align-items: flex-start;
 }
 
 .canvas-container-small {
@@ -885,3 +906,72 @@ canvas {
     color: #888;
     margin-top: 3px;
 }
+
+.format-legend-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: flex-start;
+}
+
+.format-legend-group {
+    display: grid;
+    grid-template-rows: repeat(4, auto);
+    grid-auto-flow: column;
+    gap: 6px 24px;
+    padding: 8px 10px;
+    border: 2px solid;
+    border-radius: 2px;
+}
+
+.format-legend-group.ecc { border-color: #B71C1C; }
+.format-legend-group.mask { border-color: #1565C0; }
+
+.format-legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 6px;
+    border-radius: 4px;
+    font-size: 13px;
+}
+
+.format-legend-item.ecc.active { background: #FDECEA; font-weight: bold; }
+.format-legend-item.mask.active { background: #E3F2FD; font-weight: bold; }
+
+.format-legend-bits {
+    display: inline-flex;
+    border: 1px solid #888;
+}
+
+.format-legend-bit {
+    width: 16px;
+    height: 16px;
+}
+
+.format-legend-bit.b1 { background: black; }
+.format-legend-bit.b0 { background: white; }
+
+.format-bits-indicator {
+    display: inline-block;
+    margin-left: 8px;
+    vertical-align: middle;
+}
+
+.format-bits-indicator .format-legend-bits { border: 2px solid; }
+.format-bits-indicator.ecc .format-legend-bits { border-color: #B71C1C; }
+.format-bits-indicator.mask .format-legend-bits { border-color: #1565C0; }
+
+/* Bit-field outlines inside codeword boxes (mode, character count, ...) */
+.codeword-box.has-fields .cw-bit { opacity: 0.45; }
+.codeword-box.has-fields .cw-bit.field { opacity: 1; background: var(--field-tint); color: var(--field-color); border-top: 2px solid var(--field-color); border-bottom: 2px solid var(--field-color); padding: 2px 0; }
+.codeword-box .cw-bit.field-first { border-left: 2px solid var(--field-color); padding-left: 2px; border-radius: 3px 0 0 3px; }
+.codeword-box .cw-bit.field-last { border-right: 2px solid var(--field-color); padding-right: 2px; border-radius: 0 3px 3px 0; }
+.codeword-box .cw-bit.field-first.field-last { border-radius: 3px; }
+
+.field-eci  { --field-color: #455A64; --field-tint: #ECEFF1; }
+.field-mode { --field-color: #00796B; --field-tint: #E0F2F1; }
+.field-size { --field-color: #7B1FA2; --field-tint: #F3E5F5; }
+
+.field-legend { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; margin-bottom: 4px; }
+.field-legend-entry { padding: 1px 6px; border: 2px solid var(--field-color); background: var(--field-tint); color: var(--field-color); border-radius: 3px; font-weight: bold; }

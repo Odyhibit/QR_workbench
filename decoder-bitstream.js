@@ -741,6 +741,16 @@ function decodeMode() {
         }
     }
 
+    // Outline the mode (and ECI header) bits in the codeword display
+    if (typeof highlightBitField === 'function') {
+        const modeStart = totalBitsUsed - 4;
+        const modeBits = deinterleavedDataBits.slice(modeStart, totalBitsUsed);
+        if (hasECI) {
+            highlightBitField(0, modeStart, 'eci', `ECI: ${eciEncoding} (${eciAssignment})`);
+        }
+        highlightBitField(modeStart, totalBitsUsed, 'mode', `Mode: ${modeName} (${modeBits})`);
+    }
+
     // Update the bitstream display to replace mode bits with mode name
     const outputArea = document.getElementById('bitstreamOutput');
     if (outputArea && outputArea.value) {
@@ -829,6 +839,11 @@ function decodeSize() {
     // Display the size with appropriate units
     const unit = currentDataMode === 'Byte' ? 'bytes' : 'characters';
     setMessageSizeText(`${sizeValue} ${unit}`);
+
+    // Outline the character-count bits (often spanning two codewords)
+    if (typeof highlightBitField === 'function') {
+        highlightBitField(start, start + bitCount, 'size', `Character count: ${sizeValue} ${unit} (${sizeBitsStr})`);
+    }
 
     // Update the bitstream display to replace size bits with size label
     const outputArea = document.getElementById('bitstreamOutput');

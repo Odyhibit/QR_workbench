@@ -117,6 +117,7 @@
                         <option value="Q">Q (25%)</option>
                         <option value="H">H (30%)</option>
                     </select>
+                    <span class="format-bits-indicator ecc" data-kind="ecc"></span>
                     <span id="eccLevel" style="display: none;">-</span>
                 </div>
                 <div class="control-group" style="margin: 8px 0;">
@@ -132,6 +133,7 @@
                         <option value="6">6</option>
                         <option value="7">7</option>
                     </select>
+                    <span class="format-bits-indicator mask" data-kind="mask"></span>
                     <span id="maskPattern" style="display: none;">-</span>
                 </div>
                 <p class="control-hint" style="margin: 0 0 8px;">Auto-detected from the format info strips (with error correction across both copies). If it looks wrong - e.g. a corner is damaged - pick the ECC level and mask pattern yourself above; every later step uses whatever is selected here.</p>
@@ -158,9 +160,9 @@
             <div class="marking-controls">
                 <h3>Mark Components</h3>
                 <button class="mark-button" id="markFinders" onclick="toggleMark('finders')">Mark Finders</button>
+                <button class="mark-button" id="markTiming" onclick="toggleMark('timing')">Mark Timing</button>
                 <button class="mark-button" id="markAlignment" onclick="toggleMark('alignment')" disabled>Mark Alignment</button>
                 <button class="mark-button" id="markFormat" onclick="toggleMark('format')">Mark Format Info</button>
-                <button class="mark-button" id="markTiming" onclick="toggleMark('timing')">Mark Timing</button>
                 <button class="mark-button" id="markDark" onclick="toggleMark('dark')">Mark Dark Module</button>
                 <button class="mark-button" id="markVersion" onclick="toggleMark('version')" disabled>Mark Version Info</button>
             </div>
@@ -177,6 +179,7 @@
                         <option value="Q">Q (25%)</option>
                         <option value="H">H (30%)</option>
                     </select>
+                    <span class="format-bits-indicator ecc" data-kind="ecc"></span>
                     <span id="eccLevel2" style="display: none;">-</span>
                 </div>
                 <div class="control-group" style="margin: 8px 0;">
@@ -192,6 +195,7 @@
                         <option value="6">6</option>
                         <option value="7">7</option>
                     </select>
+                    <span class="format-bits-indicator mask" data-kind="mask"></span>
                     <span id="maskPattern2" style="display: none;">-</span>
                 </div>
                 <p style="margin-top: 8px; font-size: 12px; color: #666;"><strong>Byte mode mask:</strong> <span id="byteMaskHint2">-</span></p>
@@ -216,6 +220,16 @@
                 <h2>Cleaned QR Code</h2>
                 <canvas id="cleanCanvas"></canvas>
             </div>
+
+            <div class="canvas-container-small format-legend">
+                <h3>Format Info Legend</h3>
+                <p class="control-hint" style="margin: 0 0 8px;">The first 5 format modules (as they appear in the QR, after the format XOR mask) encode the ECC level (2 modules) and mask pattern (3 modules). Match them against the format modules next to the top-left finder.</p>
+                <div id="formatLegend" class="format-legend-grid"></div>
+                <div class="control-hint format-legend-notes" style="margin: 12px 0 0;">
+                    <p style="margin: 0 0 6px;"><strong>Where do the other 10 bits come from?</strong> The format info is 15 modules long. The 5 bits above are the real data. The other 10 are error-correction bits (a BCH code) calculated from those 5, so a scanner can still read the ECC level and mask even if a few format modules are damaged. It picks the closest of the 32 valid ECC/mask combinations and can fix up to 3 wrong modules. The whole 15 bits are also stored a second time, around the other two finder patterns.</p>
+                    <p style="margin: 0;"><strong>The format XOR mask.</strong> Before being placed, all 15 bits are XORed (flipped wherever the mask has a 1) with the fixed pattern <code>101010000010010</code>. This is separate from the data mask pattern 0-7. It exists so the format area is never all white, even for ECC M with mask 0 (whose raw bits are all 0). That is why the legend shows the XORed bits and not the raw ones: for example, ECC L is stored as 01 but appears as 11.</p>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -224,7 +238,7 @@
         <div class="side-panel">
             <div class="marking-controls">
                 <h3>Recover Data Blocks</h3>
-                <button class="mark-button" id="unmaskButton" onclick="unmaskQRCode()" disabled>Unmask Data</button>
+                <button class="mark-button" id="unmaskButton" onclick="unmaskWithAnimation()" disabled>Unmask Data</button>
                 <div class="recovery-buttons">
                     <button class="mark-button" id="recoverAllButton" onclick="recoverAllBitstream()" disabled>Recover All</button>
                     <button class="mark-button" id="nextByteButton" onclick="recoverNextByte()" disabled>Next Codeword</button>
@@ -246,6 +260,7 @@
                         <option value="Q">Q (25%)</option>
                         <option value="H">H (30%)</option>
                     </select>
+                    <span class="format-bits-indicator ecc" data-kind="ecc"></span>
                 </div>
                 <div class="control-group" style="margin: 8px 0;">
                     <label>Mask Pattern:</label>
@@ -260,6 +275,7 @@
                         <option value="6">6</option>
                         <option value="7">7</option>
                     </select>
+                    <span class="format-bits-indicator mask" data-kind="mask"></span>
                 </div>
                 <p style="margin-top: 8px; font-size: 12px; color: #666;"><strong>Byte mode mask:</strong> <span id="byteMaskHint3">-</span></p>
                 <p><strong>Blocks:</strong> <span id="blockCount3">-</span></p>
@@ -279,9 +295,16 @@
         </div>
 
         <div class="canvas-area">
-            <div class="canvas-container-small">
-                <h3>Cleaned QR Code</h3>
-                <canvas id="cleanCanvas3"></canvas>
+            <div class="canvas-row">
+                <div class="canvas-container-small">
+                    <h3>Cleaned QR Code</h3>
+                    <canvas id="cleanCanvas3"></canvas>
+                </div>
+                <div class="canvas-container-small">
+                    <h3>Mask Pattern <span id="maskPatternLabel"></span></h3>
+                    <canvas id="maskCanvas"></canvas>
+                    <p class="control-hint" style="margin: 8px 0 0; max-width: 270px;">Black modules are the ones that get flipped when unmasking.</p>
+                </div>
             </div>
 
             <div class="status">
